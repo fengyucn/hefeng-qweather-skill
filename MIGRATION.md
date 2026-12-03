@@ -125,7 +125,7 @@ result = get_weather(city="上海", days="3d")
 name: 和风天气查询
 description: 提供基于和风天气API的全面气象数据查询服务...
 author: fengyu
-version: 1.0.0
+version: 2.0.0
 category: weather
 tags: [weather, forecast, air-quality, astronomy, qweather]
 dependencies: |
