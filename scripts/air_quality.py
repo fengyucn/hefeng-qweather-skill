@@ -13,47 +13,63 @@ from qweather_api import api
 def main():
     parser = argparse.ArgumentParser(description="查询实时空气质量")
     parser.add_argument("--city", required=True, help="城市名称(必需)")
+    parser.add_argument("--lang", default="zh", help="语言(默认zh)")
     parser.add_argument("--raw", action="store_true", help="输出原始JSON")
 
     args = parser.parse_args()
 
-    # 获取城市经纬度
-    location_coords = api.get_city_location(args.city, return_coords=True)
-    if not location_coords:
+    coords = api.get_city_location(args.city, return_coords=True)
+    if not coords:
         print(f"错误: 未找到城市 '{args.city}' 的位置信息", file=sys.stderr)
         sys.exit(1)
+    lat, lon = coords.split(",")
 
-    try:
-        lat, lon = location_coords.split(",")
-    except ValueError:
-        print("错误: 无法解析经纬度信息", file=sys.stderr)
-        sys.exit(1)
-
-    # 调用 API
-    endpoint = f"airquality/v1/current/{lat}/{lon}"
-    result = api.request(endpoint, {"lang": "zh"})
-
+    result = api.request(
+        f"airquality/v1/current/{lat}/{lon}",
+        {"lang": args.lang},
+    )
     if not result:
         print("错误: 获取空气质量数据失败", file=sys.stderr)
         sys.exit(1)
 
-    # 输出结果
     if args.raw:
         print(json.dumps(result, ensure_ascii=False, indent=2))
-    else:
-        station = result.get("station", {})
-        now = result.get("now", {})
+        return
 
-        print(f"\n📍 {station.get('name', '')} - 实时空气质量")
-        print("=" * 60)
-        print(f"🌫️  AQI: {now.get('aqi', '--')} ({now.get('category', '--')})")
-        print(f"🏭 PM2.5: {now.get('pm2p5', '--')}μg/m³")
-        print(f"💨 PM10: {now.get('pm10', '--')}μg/m³")
-        print(f"🌿 NO2: {now.get('no2', '--')}μg/m³")
-        print(f"😷 SO2: {now.get('so2', '--')}μg/m³")
-        print(f"🍃 O3: {now.get('o3', '--')}μg/m³")
-        print(f"🍂 CO: {now.get('co', '--')}mg/m³")
-        print(f"📊 主要污染物: {now.get('primary', '--')}")
+    indexes = result.get("indexes", [])
+    pollutants = {item.get("code"): item for item in result.get("pollutants", [])}
+    stations = result.get("stations", [])
+
+    print(f"\n📍 {args.city} - 实时空气质量")
+    print("=" * 60)
+
+    for index in indexes:
+        print(
+            f"🌫️  {index.get('name', index.get('code', ''))}: "
+            f"{index.get('aqiDisplay', index.get('aqi', '--'))} ({index.get('category', '--')})"
+        )
+        primary = index.get("primaryPollutant") or {}
+        if primary:
+            print(f"📊 首要污染物: {primary.get('name', primary.get('code', '--'))}")
+
+    for code, label, unit in [
+        ("pm2p5", "PM2.5", "μg/m³"),
+        ("pm10", "PM10", "μg/m³"),
+        ("no2", "NO2", "μg/m³"),
+        ("so2", "SO2", "μg/m³"),
+        ("o3", "O3", "μg/m³"),
+        ("co", "CO", "mg/m³"),
+    ]:
+        item = pollutants.get(code)
+        if item:
+            concentration = item.get("concentration", {})
+            print(
+                f"🏭 {label}: {concentration.get('value', '--')}"
+                f"{concentration.get('unit', unit)}"
+            )
+
+    if stations:
+        print(f"🛰️  监测站: {', '.join(s.get('name', s.get('id', '')) for s in stations)}")
 
 
 if __name__ == "__main__":

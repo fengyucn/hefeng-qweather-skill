@@ -218,8 +218,73 @@ def _get_city_location(city: str, location: bool = False) -> Optional[str]:
         return None
 
 
+def _coords_from_location(
+    location: Optional[str], city: Optional[str]
+) -> Optional[tuple[str, str]]:
+    """将 LocationID、“经度,纬度”或城市名解析为 (纬度, 经度)。"""
+    value = location.strip() if isinstance(location, str) and location.strip() else None
+
+    if value and "," in value:
+        try:
+            lon_str, lat_str = [part.strip() for part in value.split(",", 1)]
+            lon, lat = float(lon_str), float(lat_str)
+        except ValueError:
+            logger.error(f"无法解析坐标: {value}，期望格式: 经度,纬度")
+            return None
+        if not (-90 <= lat <= 90):
+            logger.error(f"纬度超出有效范围 [-90, 90]: {lat}")
+            return None
+        if not (-180 <= lon <= 180):
+            logger.error(f"经度超出有效范围 [-180, 180]: {lon}")
+            return None
+        return f"{lat:.2f}", f"{lon:.2f}"
+
+    if not value:
+        value = city.strip() if isinstance(city, str) and city.strip() else None
+    if not value:
+        logger.error("必须提供 location 或 city 其中之一")
+        return None
+
+    resolved = _get_city_location(value, location=True)
+    if not resolved:
+        logger.error(f"无法解析位置: {value}")
+        return None
+    lat, lon = resolved.split(",")
+    return lat, lon
+
+
+def _forecast_days(value: Any) -> Optional[int]:
+    """解析日预报天数，兼容 "3d" 与 3，范围 1-10。"""
+    text = str(value).strip().lower()
+    if text.endswith("d"):
+        text = text[:-1]
+    if not text.isdigit():
+        logger.error(f"无效的 days 参数: {value}，应为 1-10 的整数或如 '3d'")
+        return None
+    days = int(text)
+    if not 1 <= days <= 10:
+        logger.error(f"days 超出范围: {days}，官方支持 1-10 天")
+        return None
+    return days
+
+
+def _forecast_hours(value: Any) -> Optional[int]:
+    """解析小时预报数，兼容 "24h" 与 24，范围 1-240。"""
+    text = str(value).strip().lower()
+    if text.endswith("h"):
+        text = text[:-1]
+    if not text.isdigit():
+        logger.error(f"无效的 hours 参数: {value}，应为 1-240 的整数或如 '24h'")
+        return None
+    hours = int(text)
+    if not 1 <= hours <= 240:
+        logger.error(f"hours 超出范围: {hours}，官方支持 1-240 小时")
+        return None
+    return hours
+
+
 def get_weather(city: str, days: str = "3d") -> Optional[Dict[str, Any]]:
-    """获取指定城市的天气预报（3-30天）"""
+    """获取指定城市的每日天气预报（1-10天）"""
     _init_config()
 
     if not city or not city.strip():
@@ -227,19 +292,20 @@ def get_weather(city: str, days: str = "3d") -> Optional[Dict[str, Any]]:
         return None
 
     city = city.strip()
-    valid_days = ["3d", "7d", "10d", "15d", "30d"]
-    if days not in valid_days:
-        logger.error(f"无效的预报天数参数: {days}")
+    days_value = _forecast_days(days)
+    if days_value is None:
         return None
 
-    location_id = _get_city_location(city)
-    if not location_id:
+    coords = _coords_from_location(None, city)
+    if not coords:
         return None
+    lat, lon = coords
 
-    url = f"https://{_api_host}/v7/weather/{days}?location={location_id}"
+    url = f"https://{_api_host}/weather/v1/daily/{lat}/{lon}"
+    params = {"days": days_value, "lang": "zh", "localTime": "true"}
 
     try:
-        response = httpx.get(url=url, headers=_auth_header)
+        response = httpx.get(url, headers=_auth_header, params=params)
         if response.status_code == 200:
             return response.json()
         logger.error(f"获取天气数据失败 - 状态码: {response.status_code}")
@@ -253,26 +319,17 @@ def get_weather_now(
     location: Optional[str] = None,
     city: Optional[str] = None,
     lang: str = "zh",
-    unit: str = "m",
 ) -> Optional[Dict[str, Any]]:
-    """获取实时天气数据"""
+    """获取实时天气数据（/weather/v1/current）"""
     _init_config()
 
-    if unit not in {"m", "i"}:
-        logger.error(f"无效的单位参数 unit: {unit}")
+    coords = _coords_from_location(location, city)
+    if not coords:
         return None
+    lat, lon = coords
 
-    loc_value = location.strip() if isinstance(location, str) else None
-    if not loc_value:
-        if not city or not city.strip():
-            logger.error("必须提供 location 或 city 其中之一")
-            return None
-        loc_value = _get_city_location(city.strip())
-        if not loc_value:
-            return None
-
-    url = f"https://{_api_host}/v7/weather/now"
-    params = {"location": loc_value, "lang": lang, "unit": unit}
+    url = f"https://{_api_host}/weather/v1/current/{lat}/{lon}"
+    params = {"lang": lang, "localTime": "true"}
 
     try:
         response = httpx.get(url, headers=_auth_header, params=params)
@@ -290,31 +347,21 @@ def get_hourly_weather(
     location: Optional[str] = None,
     city: Optional[str] = None,
     lang: str = "zh",
-    unit: str = "m",
 ) -> Optional[Dict[str, Any]]:
-    """获取逐小时天气预报（24/72/168小时）"""
+    """获取逐小时天气预报（/weather/v1/hourly，1-240小时）"""
     _init_config()
 
-    valid_hours = {"24h", "72h", "168h"}
-    if hours not in valid_hours:
-        logger.error(f"无效的 hours 参数: {hours}")
+    hours_value = _forecast_hours(hours)
+    if hours_value is None:
         return None
 
-    if unit not in {"m", "i"}:
-        logger.error(f"无效的单位参数 unit: {unit}")
+    coords = _coords_from_location(location, city)
+    if not coords:
         return None
+    lat, lon = coords
 
-    loc_value = location.strip() if isinstance(location, str) else None
-    if not loc_value:
-        if not city or not city.strip():
-            logger.error("必须提供 location 或 city 其中之一")
-            return None
-        loc_value = _get_city_location(city.strip())
-        if not loc_value:
-            return None
-
-    url = f"https://{_api_host}/v7/weather/{hours}"
-    params = {"location": loc_value, "lang": lang, "unit": unit}
+    url = f"https://{_api_host}/weather/v1/hourly/{lat}/{lon}"
+    params = {"hours": hours_value, "lang": lang, "localTime": "true"}
 
     try:
         response = httpx.get(url, headers=_auth_header, params=params)
@@ -422,6 +469,8 @@ def get_air_quality_history(
         logger.error("参数 days 必须为整数，且范围为 1 到 10")
         return None
 
+    logger.warning("/v7/historical/air 已被官方弃用且无替代接口")
+
     city = city.strip()
     location_id = _get_city_location(city)
     if not location_id:
@@ -449,9 +498,9 @@ def get_air_quality_history(
 
 
 def get_air_quality_hourly(
-    location: str, hours: str = "24h", lang: str = "zh"
+    location: str, lang: str = "zh"
 ) -> Optional[Dict[str, Any]]:
-    """获取逐小时空气质量预报"""
+    """获取逐小时空气质量预报（官方固定24小时）"""
     _init_config()
 
     if not location or not str(location).strip():
@@ -472,14 +521,9 @@ def get_air_quality_hourly(
         logger.error(f"无法解析坐标参数：{loc_value}，错误：{e}")
         return None
 
-    valid_hours = {"24h", "72h", "168h"}
-    if hours not in valid_hours:
-        logger.error(f"无效的预报小时数参数: {hours}")
-        return None
-
     lat, lon = formatted_loc.split(",")
     url = f"https://{_api_host}/airquality/v1/hourly/{lat}/{lon}"
-    params = {"hours": hours, "lang": lang}
+    params = {"lang": lang}
 
     try:
         response = httpx.get(url, headers=_auth_header, params=params)
@@ -493,9 +537,9 @@ def get_air_quality_hourly(
 
 
 def get_air_quality_daily(
-    location: str, days: str = "3d", lang: str = "zh"
+    location: str, lang: str = "zh"
 ) -> Optional[Dict[str, Any]]:
-    """获取逐日空气质量预报（最多15天）"""
+    """获取逐日空气质量预报（官方固定3天）"""
     _init_config()
 
     if not location or not str(location).strip():
@@ -516,14 +560,9 @@ def get_air_quality_daily(
         logger.error(f"无法解析坐标参数：{loc_value}，错误：{e}")
         return None
 
-    valid_days = {"3d", "7d", "15d"}
-    if days not in valid_days:
-        logger.error(f"无效的预报天数参数: {days}")
-        return None
-
     lat, lon = formatted_loc.split(",")
     url = f"https://{_api_host}/airquality/v1/daily/{lat}/{lon}"
-    params = {"days": days, "lang": lang}
+    params = {"lang": lang}
 
     try:
         response = httpx.get(url, headers=_auth_header, params=params)
@@ -597,7 +636,7 @@ def get_indices(
 
 
 def get_warning(city: str) -> Optional[Dict[str, Any]]:
-    """获取气象灾害预警信息"""
+    """获取实时天气预警（/weatheralert/v1/current）"""
     _init_config()
 
     if not city or not city.strip():
@@ -605,14 +644,16 @@ def get_warning(city: str) -> Optional[Dict[str, Any]]:
         return None
 
     city = city.strip()
-    location_id = _get_city_location(city)
-    if not location_id:
+    coords = _coords_from_location(None, city)
+    if not coords:
         return None
+    lat, lon = coords
 
-    url = f"https://{_api_host}/v7/warning/now?location={location_id}&lang=zh"
+    url = f"https://{_api_host}/weatheralert/v1/current/{lat}/{lon}"
+    params = {"lang": "zh"}
 
     try:
-        response = httpx.get(url, headers=_auth_header)
+        response = httpx.get(url, headers=_auth_header, params=params)
         if response.status_code == 200:
             return response.json()
         logger.error(f"获取预警数据失败 - 状态码: {response.status_code}")
@@ -761,173 +802,107 @@ def get_minutely_5m(location: str, lang: str = "zh") -> Optional[Dict[str, Any]]
 
 
 def get_grid_weather_now(
-    location: str, lang: str = "zh", unit: str = "m"
+    location: str, lang: str = "zh"
 ) -> Optional[Dict[str, Any]]:
-    """获取格点实时天气数据"""
+    """获取指定坐标的实时天气（/weather/v1/current，格点兼容别名）"""
     _init_config()
 
-    if not location or not str(location).strip():
-        logger.error("location 参数不能为空")
+    coords = _coords_from_location(location, None)
+    if not coords:
         return None
+    lat, lon = coords
 
-    loc_value = str(location).strip()
-    if "," not in loc_value:
-        logger.error(f"location 参数格式错误：'{loc_value}'，期望格式：经度,纬度")
-        return None
-
-    try:
-        lon_str, lat_str = [s.strip() for s in loc_value.split(",", 1)]
-        lon = float(lon_str)
-        lat = float(lat_str)
-
-        if not (-180 <= lon <= 180) or not (-90 <= lat <= 90):
-            logger.error("经纬度超出有效范围")
-            return None
-
-        formatted_loc = f"{lon:.2f},{lat:.2f}"
-    except Exception as e:
-        logger.error(f"无法解析坐标参数：{loc_value}，错误：{e}")
-        return None
-
-    if unit not in {"m", "i"}:
-        logger.error(f"无效的单位参数 unit: {unit}")
-        return None
-
-    url = f"https://{_api_host}/v7/grid-weather/now"
-    params = {"location": formatted_loc, "lang": lang, "unit": unit}
+    url = f"https://{_api_host}/weather/v1/current/{lat}/{lon}"
+    params = {"lang": lang, "localTime": "true"}
 
     try:
         response = httpx.get(url, headers=_auth_header, params=params)
         if response.status_code == 200:
             return response.json()
-        logger.error(f"获取格点实时天气数据失败 - 状态码: {response.status_code}")
+        logger.error(f"获取实时天气数据失败 - 状态码: {response.status_code}")
         return None
     except Exception as e:
-        logger.error(f"获取格点实时天气数据时发生错误: {e}")
+        logger.error(f"获取实时天气数据时发生错误: {e}")
         return None
 
 
 def get_grid_weather_daily(
-    location: str, days: str = "3d", lang: str = "zh", unit: str = "m"
+    location: str, days: str = "3d", lang: str = "zh"
 ) -> Optional[Dict[str, Any]]:
-    """获取格点每日天气预报"""
+    """获取指定坐标的每日天气预报（/weather/v1/daily，格点兼容别名）"""
     _init_config()
 
-    if not location or not str(location).strip():
-        logger.error("location 参数不能为空")
+    days_value = _forecast_days(days)
+    if days_value is None:
         return None
 
-    loc_value = str(location).strip()
-    if "," not in loc_value:
-        logger.error(f"location 参数格式错误：'{loc_value}'，期望格式：经度,纬度")
+    coords = _coords_from_location(location, None)
+    if not coords:
         return None
+    lat, lon = coords
 
-    try:
-        lon_str, lat_str = [s.strip() for s in loc_value.split(",", 1)]
-        lon = float(lon_str)
-        lat = float(lat_str)
-
-        if not (-180 <= lon <= 180) or not (-90 <= lat <= 90):
-            logger.error("经纬度超出有效范围")
-            return None
-
-        formatted_loc = f"{lon:.2f},{lat:.2f}"
-    except Exception as e:
-        logger.error(f"无法解析坐标参数：{loc_value}，错误：{e}")
-        return None
-
-    valid_days = ["3d", "7d"]
-    if days not in valid_days:
-        logger.error(f"无效的预报天数参数: {days}")
-        return None
-
-    if unit not in {"m", "i"}:
-        logger.error(f"无效的单位参数 unit: {unit}")
-        return None
-
-    url = f"https://{_api_host}/v7/grid-weather/{days}"
-    params = {"location": formatted_loc, "lang": lang, "unit": unit}
+    url = f"https://{_api_host}/weather/v1/daily/{lat}/{lon}"
+    params = {"days": days_value, "lang": lang, "localTime": "true"}
 
     try:
         response = httpx.get(url, headers=_auth_header, params=params)
         if response.status_code == 200:
             return response.json()
-        logger.error(f"获取格点每日天气预报失败 - 状态码: {response.status_code}")
+        logger.error(f"获取每日天气预报失败 - 状态码: {response.status_code}")
         return None
     except Exception as e:
-        logger.error(f"获取格点每日天气预报时发生错误: {e}")
+        logger.error(f"获取每日天气预报时发生错误: {e}")
         return None
 
 
 def get_grid_weather_hourly(
-    location: str, hours: str = "24h", lang: str = "zh", unit: str = "m"
+    location: str, hours: str = "24h", lang: str = "zh"
 ) -> Optional[Dict[str, Any]]:
-    """获取格点逐小时天气预报"""
+    """获取指定坐标的逐小时天气预报（/weather/v1/hourly，格点兼容别名）"""
     _init_config()
 
-    if not location or not str(location).strip():
-        logger.error("location 参数不能为空")
+    hours_value = _forecast_hours(hours)
+    if hours_value is None:
         return None
 
-    loc_value = str(location).strip()
-    if "," not in loc_value:
-        logger.error(f"location 参数格式错误：'{loc_value}'，期望格式：经度,纬度")
+    coords = _coords_from_location(location, None)
+    if not coords:
         return None
+    lat, lon = coords
 
-    try:
-        lon_str, lat_str = [s.strip() for s in loc_value.split(",", 1)]
-        lon = float(lon_str)
-        lat = float(lat_str)
-
-        if not (-180 <= lon <= 180) or not (-90 <= lat <= 90):
-            logger.error("经纬度超出有效范围")
-            return None
-
-        formatted_loc = f"{lon:.2f},{lat:.2f}"
-    except Exception as e:
-        logger.error(f"无法解析坐标参数：{loc_value}，错误：{e}")
-        return None
-
-    valid_hours = ["24h", "72h"]
-    if hours not in valid_hours:
-        logger.error(f"无效的预报小时数参数: {hours}")
-        return None
-
-    if unit not in {"m", "i"}:
-        logger.error(f"无效的单位参数 unit: {unit}")
-        return None
-
-    url = f"https://{_api_host}/v7/grid-weather/{hours}"
-    params = {"location": formatted_loc, "lang": lang, "unit": unit}
+    url = f"https://{_api_host}/weather/v1/hourly/{lat}/{lon}"
+    params = {"hours": hours_value, "lang": lang, "localTime": "true"}
 
     try:
         response = httpx.get(url, headers=_auth_header, params=params)
         if response.status_code == 200:
             return response.json()
-        logger.error(f"获取格点逐小时天气预报失败 - 状态码: {response.status_code}")
+        logger.error(f"获取逐小时天气预报失败 - 状态码: {response.status_code}")
         return None
     except Exception as e:
-        logger.error(f"获取格点逐小时天气预报时发生错误: {e}")
+        logger.error(f"获取逐小时天气预报时发生错误: {e}")
         return None
 
 
 def get_top_cities(
-    number: int = 10, city_type: str = "cn", lang: str = "zh"
+    number: int = 10, range_code: str = "cn", lang: str = "zh"
 ) -> Optional[Dict[str, Any]]:
-    """获取热门城市列表"""
+    """获取热门城市列表（/geo/v2/city/top）"""
     _init_config()
 
-    if not isinstance(number, int) or number < 1 or number > 100:
-        logger.error(f"无效的 number 参数: {number}，支持的范围为 1-100 的整数")
+    if not isinstance(number, int) or not 1 <= number <= 20:
+        logger.error(f"无效的 number 参数: {number}，官方范围为 1-20 的整数")
         return None
 
-    valid_types = {"cn", "world", "overseas"}
-    if city_type not in valid_types:
-        logger.error(f"无效的 city_type 参数: {city_type}")
+    range_value = range_code.strip().lower() if isinstance(range_code, str) else ""
+    if range_value and (len(range_value) != 2 or not range_value.isalpha()):
+        logger.error(f"无效的 range 参数: {range_code}，应为 ISO 3166 两位国家代码")
         return None
 
     url = f"https://{_api_host}/geo/v2/city/top"
-    params = {"number": str(number), "type": city_type, "lang": lang}
+    params = {"number": number, "lang": lang}
+    if range_value:
+        params["range"] = range_value
 
     try:
         response = httpx.get(url, headers=_auth_header, params=params)
@@ -942,77 +917,58 @@ def get_top_cities(
 
 def search_poi(
     location: str,
-    keyword: str,
     poi_type: str,
     city: Optional[str] = None,
-    radius: int = 5000,
-    page: int = 1,
+    number: int = 10,
     lang: str = "zh"
 ) -> Optional[Dict[str, Any]]:
-    """搜索兴趣点(POI)"""
+    """搜索兴趣点(POI)（/geo/v2/poi/lookup）"""
     _init_config()
 
     if not location or not str(location).strip():
         logger.error("location 参数不能为空")
         return None
 
-    if not keyword or not str(keyword).strip():
-        logger.error("keyword 参数不能为空")
-        return None
-
     if poi_type not in POI_TYPES:
         logger.error(f"无效的POI类型: {poi_type}")
         return None
 
-    if not isinstance(radius, int) or radius < 100 or radius > 50000:
-        logger.error(f"无效的 radius 参数: {radius}")
-        return None
-
-    if not isinstance(page, int) or page < 1:
-        logger.error(f"无效的 page 参数: {page}")
+    if not isinstance(number, int) or not 1 <= number <= 20:
+        logger.error(f"无效的 number 参数: {number}，官方范围为 1-20 的整数")
         return None
 
     loc_value = str(location).strip()
 
     if "," in loc_value:
         try:
-            parts = [s.strip() for s in loc_value.split(",", 1)]
-            if len(parts) != 2:
+            lon_str, lat_str = [s.strip() for s in loc_value.split(",", 1)]
+            lon = float(lon_str)
+            lat = float(lat_str)
+            if not (-180 <= lon <= 180) or not (-90 <= lat <= 90):
+                logger.error("经纬度超出有效范围")
                 return None
-            lon = float(parts[0])
-            lat = float(parts[1])
             formatted_loc = f"{lon:.2f},{lat:.2f}"
         except ValueError:
+            logger.error(f"无法解析坐标: {loc_value}")
             return None
-    elif loc_value.isdigit():
-        formatted_loc = loc_value
     else:
-        location_id = _get_city_location(loc_value)
-        if not location_id:
-            return None
-        formatted_loc = location_id
+        formatted_loc = loc_value
 
     url = f"https://{_api_host}/geo/v2/poi/lookup"
     params = {
         "location": formatted_loc,
-        "keyword": keyword.strip(),
         "type": poi_type,
-        "radius": str(radius),
-        "page": str(page),
+        "number": number,
         "lang": lang
     }
 
     if city and city.strip():
-        if "," in city.strip():
-            city_loc = _get_city_location(city.strip())
-            if city_loc:
-                params["city"] = city_loc
-        elif city.strip().isdigit():
-            params["city"] = city.strip()
-        else:
-            city_location_id = _get_city_location(city.strip())
-            if city_location_id:
-                params["city"] = city_location_id
+        city_value = city.strip()
+        if "," in city_value:
+            resolved = _get_city_location(city_value)
+            if resolved:
+                city_value = resolved
+        params["city"] = city_value
 
     try:
         response = httpx.get(url, headers=_auth_header, params=params)
@@ -1029,23 +985,22 @@ def search_poi_range(
     location: str,
     poi_type: str,
     radius: int = 5,
-    city: Optional[str] = None,
-    page: int = 1,
+    number: int = 10,
     lang: str = "zh"
 ) -> Optional[Dict[str, Any]]:
-    """在指定范围内搜索POI"""
+    """在指定范围内搜索POI（/geo/v2/poi/range）"""
     _init_config()
 
     if not location or not str(location).strip():
         logger.error("location 参数不能为空")
         return None
 
-    if not isinstance(page, int) or page < 1:
-        logger.error(f"无效的 page 参数: {page}")
+    if not isinstance(radius, int) or not 1 <= radius <= 50:
+        logger.error(f"无效的 radius 参数: {radius}，范围为 1-50 公里")
         return None
 
-    if not isinstance(radius, int) or radius < 1 or radius > 50:
-        logger.error(f"无效的 radius 参数: {radius}")
+    if not isinstance(number, int) or not 1 <= number <= 20:
+        logger.error(f"无效的 number 参数: {number}，官方范围为 1-20 的整数")
         return None
 
     if poi_type not in POI_TYPES:
@@ -1059,11 +1014,9 @@ def search_poi_range(
         return None
 
     try:
-        parts = [s.strip() for s in loc_value.split(",", 1)]
-        if len(parts) != 2:
-            return None
-        lon = float(parts[0])
-        lat = float(parts[1])
+        lon_str, lat_str = [s.strip() for s in loc_value.split(",", 1)]
+        lon = float(lon_str)
+        lat = float(lat_str)
 
         if not (-180 <= lon <= 180) or not (-90 <= lat <= 90):
             logger.error("经纬度超出有效范围")
@@ -1078,18 +1031,10 @@ def search_poi_range(
     params = {
         "location": formatted_loc,
         "type": poi_type,
-        "radius": str(radius),
-        "page": str(page),
+        "radius": radius,
+        "number": number,
         "lang": lang
     }
-
-    if city and city.strip():
-        if city.strip().isdigit():
-            params["city"] = city.strip()
-        else:
-            city_location_id = _get_city_location(city.strip())
-            if city_location_id:
-                params["city"] = city_location_id
 
     try:
         response = httpx.get(url, headers=_auth_header, params=params)

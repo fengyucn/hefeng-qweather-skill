@@ -156,14 +156,14 @@ SKILL.md 中的 `description` 描述了触发条件:
 
 所有脚本都支持命令行参数:
 ```bash
-python scripts/weather_now.py --city "北京" --lang "zh" --unit "m"
+python scripts/weather_now.py --city "北京" --lang "zh"
 ```
 
 ## 向后兼容性
 
-- ✅ 原有的 `skill.py` 模块完全保留
-- ✅ 所有函数签名和行为保持不变
-- ✅ 现有代码无需修改即可继续使用
+- ✅ 原有的 `skill.py` 模块保留
+- ⚠️ 为适配和风天气 v1 接口,部分函数签名已调整(见下文「和风天气 v1 API 同步」)
+- ⚠️ 使用旧参数(`unit`、`hours`/`days` 自定义时长、`city_type`、`keyword` 等)的调用需要同步修改
 
 ## 下一步
 
@@ -202,3 +202,41 @@ python scripts/weather_now.py --city "北京" --lang "zh" --unit "m"
 3. ✅ 作为 Python 模块导入使用
 
 所有功能均已实现,脚本已添加执行权限,可以立即使用!
+
+## 和风天气 v1 API 同步
+
+为适配和风天气官方 v1 接口,本项目已完成以下同步:
+
+### 接口迁移
+
+- 实时天气:`/v7/weather/now` → `/weather/v1/current/{latitude}/{longitude}`
+- 每日预报:`/v7/weather/{days}` → `/weather/v1/daily/{latitude}/{longitude}`(1-10 天)
+- 逐小时预报:`/v7/weather/{hours}` → `/weather/v1/hourly/{latitude}/{longitude}`(1-240 小时)
+- 天气预警:`/v7/warning/now` → `/weatheralert/v1/current/{latitude}/{longitude}`
+- 格点天气:`/v7/grid-weather/*` → 复用 `/weather/v1/*`
+- 空气质量小时/每日预报:移除无效的 `hours`、`days` 参数(固定 24 小时 / 3 天)
+- 热门城市:改用 `range`(ISO 国家代码)、`number` 1-20
+- POI 搜索:改用 `location`、`type`、`city`、`number`
+- POI 范围搜索:改用 `radius`、`number`
+- 历史空气质量:`/v7/historical/air` 官方已弃用且无替代
+
+### 新增脚本
+
+| 脚本 | 功能 |
+|------|------|
+| `weather_history.py` | 历史天气 |
+| `air_quality_hourly.py` | 空气质量小时预报 |
+| `air_quality_daily.py` | 空气质量每日预报 |
+| `air_quality_history.py` | 历史空气质量(已弃用) |
+| `search_poi_range.py` | POI 范围搜索 |
+| `grid_weather_daily.py` | 格点每日预报 |
+| `grid_weather_hourly.py` | 格点逐小时预报 |
+
+### 函数签名变化
+
+- `get_weather_now`、`get_hourly_weather`、格点天气函数移除 `unit` 参数
+- `get_air_quality_hourly` 移除 `hours` 参数
+- `get_air_quality_daily` 移除 `days` 参数
+- `get_top_cities` 的 `city_type` 改为 `range_code`
+- `search_poi` 移除 `keyword`、`radius`、`page`,改为 `number`
+- `search_poi_range` 移除 `city`、`page`,改为 `number`

@@ -4,14 +4,14 @@
 
 ## 功能特性
 
-- **基础天气**: 实时天气、3-30天预报、逐小时预报、历史天气
-- **空气质量**: 实时AQI、逐小时/逐日预报、监测站数据、历史数据
+- **基础天气**: 实时天气、1-10天预报、1-240小时预报、历史天气
+- **空气质量**: 实时AQI、逐小时/逐日预报(固定24小时/3天)、监测站数据、历史数据(官方已弃用)
 - **生活指数**: 16种指数(运动、洗车、穿衣、感冒、紫外线等)
-- **气象预警**: 台风、暴雨、高温等灾害预警
+- **气象预警**: 台风、暴雨、高温等灾害预警(v1 `/weatheralert/v1/current`)
 - **天文数据**: 日出日落、月相数据(未来60天)
 - **分钟级降水**: 未来2小时5分钟级预报
-- **格点天气**: 高分辨率数值模式数据
-- **地理信息**: 热门城市、POI搜索
+- **格点天气**: 兼容别名,底层使用天气v1接口
+- **地理信息**: 热门城市(range)、POI搜索/范围搜索
 
 ## OpenClaw Skill 标准结构
 
@@ -25,16 +25,23 @@ hefeng-weather-skill/
 │   ├── qweather_api.py   # API客户端共享模块
 │   ├── configure.py      # 配置脚本
 │   ├── weather_now.py    # 实时天气
-│   ├── weather.py        # 天气预报
+│   ├── weather.py        # 每日天气预报
 │   ├── weather_hourly.py # 逐小时预报
-│   ├── air_quality.py    # 空气质量
+│   ├── weather_history.py # 历史天气
+│   ├── air_quality.py    # 实时空气质量
+│   ├── air_quality_hourly.py # 空气质量小时预报
+│   ├── air_quality_daily.py  # 空气质量每日预报
+│   ├── air_quality_history.py # 历史空气质量
 │   ├── indices.py        # 生活指数
 │   ├── warning.py        # 预警信息
 │   ├── astronomy_sun.py  # 日出日落
 │   ├── astronomy_moon.py # 月相数据
 │   ├── minutely_5m.py    # 分钟级降水
-│   ├── grid_weather_now.py # 格点天气
+│   ├── grid_weather_now.py    # 格点实时天气
+│   ├── grid_weather_daily.py  # 格点每日预报
+│   ├── grid_weather_hourly.py # 格点逐小时预报
 │   ├── search_poi.py     # POI搜索
+│   ├── search_poi_range.py # POI范围搜索
 │   └── top_cities.py     # 热门城市
 └── .env.example          # 环境变量示例
 ```
@@ -113,14 +120,18 @@ python scripts/warning.py --city "杭州"
 | 脚本 | 功能 | 主要参数 |
 |------|------|----------|
 | `weather_now.py` | 实时天气 | `--city`, `--location` |
-| `weather.py` | 天气预报(3-30天) | `--city`, `--days` (3d/7d/10d/15d/30d) |
-| `weather_hourly.py` | 逐小时预报 | `--city`, `--hours` (24h/72h/168h) |
+| `weather.py` | 天气预报(1-10天) | `--city`, `--days` (3d/7d/10d) |
+| `weather_hourly.py` | 逐小时预报 | `--city`, `--hours` (24h/72h/168h/240h) |
+| `weather_history.py` | 历史天气 | `--city`/`--location`, `--days` (1-10) |
 
 ### 空气质量
 
 | 脚本 | 功能 | 主要参数 |
 |------|------|----------|
 | `air_quality.py` | 实时空气质量 | `--city` |
+| `air_quality_hourly.py` | 空气质量小时预报(固定24小时) | `--location` (纬度,经度) |
+| `air_quality_daily.py` | 空气质量每日预报(固定3天) | `--location` (纬度,经度) |
+| `air_quality_history.py` | 历史空气质量(官方已弃用) | `--city`, `--days` |
 
 ### 生活指数
 
@@ -151,14 +162,17 @@ python scripts/warning.py --city "杭州"
 
 | 脚本 | 功能 | 主要参数 |
 |------|------|----------|
-| `grid_weather_now.py` | 格点实时天气 | `--location` (经度,纬度) |
+| `grid_weather_now.py` | 格点实时天气(兼容别名) | `--location` (经度,纬度) |
+| `grid_weather_daily.py` | 格点每日预报(兼容别名) | `--location`, `--days` (1-10) |
+| `grid_weather_hourly.py` | 格点逐小时预报(兼容别名) | `--location`, `--hours` (1-240) |
 
 ### 地理信息
 
 | 脚本 | 功能 | 主要参数 |
 |------|------|----------|
-| `top_cities.py` | 热门城市列表 | `--number`, `--city-type` |
-| `search_poi.py` | POI搜索 | `--location`, `--keyword`, `--poi-type` |
+| `top_cities.py` | 热门城市列表 | `--number` (1-20), `--range` (ISO 国家代码) |
+| `search_poi.py` | POI搜索 | `--location` (名称/ID/坐标), `--poi-type`, `--city`, `--number` |
+| `search_poi_range.py` | POI范围搜索 | `--location` (经度,纬度), `--poi-type`, `--radius` (1-50km), `--number` |
 
 ## 作为 Python 模块使用
 
@@ -175,12 +189,13 @@ from skill import (
 
 # 查询实时天气
 result = get_weather_now(city="北京")
-print(f"当前温度: {result['now']['temp']}°C")
+print(f"当前温度: {result['temperature']['value']}{result['temperature']['unit']}")
 
 # 查询3天预报
 result = get_weather(city="上海", days="3d")
-for day in result['daily']:
-    print(f"{day['fxDate']}: {day['textDay']}, {day['tempMin']}~{day['tempMax']}°C")
+for day in result['days']:
+    print(f"{day['forecastStartTime']}: {day['daytime']['condition']['text']}, "
+          f"{day['temperatureMin']['value']}~{day['temperatureMax']['value']}°C")
 ```
 
 ## 获取和风天气API

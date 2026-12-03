@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-查询气象灾害预警信息
+查询实时天气预警
 """
 
 import argparse
@@ -11,43 +11,47 @@ from qweather_api import api
 
 
 def main():
-    parser = argparse.ArgumentParser(description="查询气象灾害预警信息")
+    parser = argparse.ArgumentParser(description="查询实时天气预警")
     parser.add_argument("--city", required=True, help="城市名称(必需)")
+    parser.add_argument("--lang", default="zh", help="语言(默认zh)")
     parser.add_argument("--raw", action="store_true", help="输出原始JSON")
 
     args = parser.parse_args()
 
-    # 获取城市位置
-    location_id = api.get_city_location(args.city)
-    if not location_id:
+    coords = api.get_city_location(args.city, return_coords=True)
+    if not coords:
         print(f"错误: 未找到城市 '{args.city}' 的位置信息", file=sys.stderr)
         sys.exit(1)
+    lat, lon = coords.split(",")
 
-    # 调用 API
-    result = api.request("v7/warning/now", {"location": location_id, "lang": "zh"})
-
+    result = api.request(
+        f"weatheralert/v1/current/{lat}/{lon}",
+        {"lang": args.lang},
+    )
     if not result:
         print("错误: 获取预警数据失败", file=sys.stderr)
         sys.exit(1)
 
-    # 输出结果
     if args.raw:
         print(json.dumps(result, ensure_ascii=False, indent=2))
-    else:
-        warnings = result.get("warning", [])
+        return
 
-        if not warnings:
-            print(f"\n✅ {args.city} 当前无气象预警")
-        else:
-            print(f"\n⚠️  {args.city} 气象预警信息")
-            print("=" * 60)
+    alerts = result.get("alerts", [])
+    if not alerts:
+        print(f"\n✅ {args.city} 当前无生效预警")
+        return
 
-            for w in warnings:
-                print(f"\n🚨 {w.get('title', '未知预警')}")
-                print(f"📅 发布时间: {w.get('pubTime', '')}")
-                print(f"🎯 预警级别: {w.get('level', '')}")
-                print(f"📍 影响区域: {w.get('areas', '')}")
-                print(f"📝 预警内容:\n{w.get('text', '')}")
+    print(f"\n⚠️  {args.city} 天气预警信息")
+    print("=" * 60)
+
+    for alert in alerts:
+        event = alert.get("eventType", {})
+        print(f"\n🚨 {alert.get('headline', '未知预警')}")
+        print(f"📅 发布时间: {alert.get('issuedTime', '')}")
+        print(f"🎯 事件类型: {event.get('name', '')} ({event.get('code', '')})")
+        print(f"⚖️  严重程度: {alert.get('severity', '')}")
+        print(f"⏳ 生效时间: {alert.get('effectiveTime', '')} ~ {alert.get('expireTime', '')}")
+        print(f"📝 预警内容:\n{alert.get('description', '')}")
 
 
 if __name__ == "__main__":

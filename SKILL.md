@@ -2,7 +2,7 @@
 name: 和风天气查询
 description: 提供基于和风天气API的全面气象数据查询服务,包括实时天气、多天预报、逐小时预报、空气质量、生活指数、气象预警、天文数据、分钟级降水预报、格点天气和地理信息查询。当用户需要查询天气信息、空气质量、气象预警或天文数据时触发此技能。
 author: fengyu
-version: 1.0.0
+version: 1.1.0
 category: weather
 tags: [weather, forecast, air-quality, astronomy, qweather]
 dependencies: |
@@ -70,7 +70,7 @@ chmod 600 ~/.config/qweather/.env
 ### 1. 基础天气查询
 
 #### 实时天气
-查询指定城市的当前天气状况。
+查询指定城市的当前天气状况（v1 `/weather/v1/current`）。
 
 **触发场景**: 用户询问"今天天气怎么样"、"北京现在天气"、"当前气温"等
 
@@ -81,25 +81,24 @@ python scripts/weather_now.py --city "北京"
 
 **参数**:
 - `--city`: 城市名称(如"北京"、"上海")
-- `--location`: LocationID或经纬度(可选,与city二选一)
+- `--location`: LocationID或"经度,纬度"(可选,与city二选一)
 - `--lang`: 语言(默认"zh")
-- `--unit`: 单位"m"公制或"i"英制(默认"m")
 
 **返回示例**:
 ```json
 {
-  "now": {
-    "temp": "18",
-    "text": "晴",
-    "windDir": "东北风",
-    "windScale": "3",
-    "humidity": "45"
-  }
+  "metadata": {"tag": "...", "attributions": ["..."]},
+  "validTime": "2026-12-03T10:00+08:00",
+  "condition": {"text": "晴", "code": "100"},
+  "temperature": {"value": 18, "unit": "°C"},
+  "feelsLike": {"value": 17, "unit": "°C"},
+  "humidity": 0.45,
+  "wind": {"direction": {"compass": "ne"}, "scale": 3}
 }
 ```
 
 #### 天气预报
-查询未来3-30天的天气预报。
+查询未来1-10天的每日天气预报（v1 `/weather/v1/daily`）。
 
 **触发场景**: 用户询问"明天天气"、"未来一周天气"、"北京7天预报"等
 
@@ -110,10 +109,10 @@ python scripts/weather.py --city "上海" --days "3d"
 
 **参数**:
 - `--city`: 城市名称(必需)
-- `--days`: 预报天数,支持"3d"(默认)、"7d"、"10d"、"15d"、"30d"
+- `--days`: 预报天数,支持"3d"(默认)、"7d"、"10d"
 
 #### 逐小时预报
-查询未来24/72/168小时的逐小时天气预报。
+查询未来1-240小时的逐小时天气预报（v1 `/weather/v1/hourly`）。
 
 **触发场景**: 用户询问"今天下午天气"、"未来24小时天气"、"每小时预报"等
 
@@ -125,7 +124,7 @@ python scripts/weather_hourly.py --city "北京" --hours "24h"
 **参数**:
 - `--city`: 城市名称
 - `--location`: 经纬度坐标(与city二选一)
-- `--hours`: 预报小时数,"24h"(默认)、"72h"、"168h"
+- `--hours`: 预报小时数,"24h"(默认)、"72h"、"168h"、"240h"
 
 #### 历史天气
 查询最近10天的历史天气数据。
@@ -151,19 +150,21 @@ python scripts/air_quality.py --city "北京"
 - `--city`: 城市名称(必需)
 
 #### 空气质量预报
-查询逐小时或逐日的空气质量预报。
+查询逐小时或逐日的空气质量预报。官方接口固定返回 24 小时逐小时数据和 3 天逐日数据，不支持自定义时长。
 
 **执行脚本**:
 ```bash
-# 逐小时预报
-python scripts/air_quality_hourly.py --location "39.90,116.40" --hours "24h"
+# 逐小时预报（固定24小时）
+python scripts/air_quality_hourly.py --location "39.90,116.40"
 
-# 逐日预报
-python scripts/air_quality_daily.py --location "39.90,116.40" --days "3d"
+# 逐日预报（固定3天）
+python scripts/air_quality_daily.py --location "39.90,116.40"
 ```
 
 #### 历史空气质量
 查询最近10天的历史空气质量数据。
+
+> ⚠️ 官方已将 `/v7/historical/air` 标记为弃用且未提供替代接口，该功能可能随时不可用。
 
 **执行脚本**:
 ```bash
@@ -194,7 +195,7 @@ python scripts/indices.py --city "上海" --days "1d"
 
 ### 4. 气象预警查询
 
-查询气象灾害预警信息,包括台风、暴雨、高温等预警。
+查询当前生效的气象灾害预警（v1 `/weatheralert/v1/current`），包括台风、暴雨、高温等预警。
 
 **触发场景**: 用户询问"有预警吗"、"天气预警"、"暴雨预警"等
 
@@ -202,6 +203,8 @@ python scripts/indices.py --city "上海" --days "1d"
 ```bash
 python scripts/warning.py --city "杭州"
 ```
+
+**返回要点**: 预警列表位于 `alerts[]`，包含 `eventType`、`severity`、`headline`、`description`、`effectiveTime`、`expireTime` 等字段；`metadata.zeroResult=true` 表示当前无预警。
 
 ### 5. 天文数据查询
 
@@ -240,7 +243,7 @@ python scripts/minutely_5m.py --location "116.38,39.91"
 
 ### 7. 格点天气查询
 
-提供高分辨率数值模式的格点天气数据(3-5公里分辨率)。
+格点天气已并入天气 v1 接口，使用 `/weather/v1/current|daily|hourly`，保留原工具名作为兼容别名。
 
 #### 格点实时天气
 ```bash
@@ -257,6 +260,8 @@ python scripts/grid_weather_daily.py --location "116.41,39.92" --days "3d"
 python scripts/grid_weather_hourly.py --location "116.41,39.92" --hours "24h"
 ```
 
+**参数说明**: 日预报支持 1-10 天；小时预报支持 1-240 小时；不再支持 `--unit`。
+
 ### 8. 地理信息查询
 
 #### 热门城市列表
@@ -264,24 +269,31 @@ python scripts/grid_weather_hourly.py --location "116.41,39.92" --hours "24h"
 
 **执行脚本**:
 ```bash
-python scripts/top_cities.py --number 10 --city-type "cn"
+python scripts/top_cities.py --number 10 --range "cn"
 ```
 
 **参数**:
-- `--number`: 返回数量,1-100(默认10)
-- `--city-type`: 城市类型,"cn"(默认)、"world"、"overseas"
+- `--number`: 返回数量,1-20(默认10)
+- `--range`: ISO 3166 国家/地区代码,如 "cn"(默认)、"us";传空表示不限范围
 
 #### POI搜索
 搜索兴趣点(景点、潮汐站点等)。
 
 **执行脚本**:
 ```bash
-# 关键词搜索
-python scripts/search_poi.py --location "北京" --keyword "故宫" --poi-type "scenic"
+# 名称/位置搜索（location 可为名称、LocationID 或“经度,纬度”）
+python scripts/search_poi.py --location "故宫" --poi-type "scenic"
 
-# 范围搜索
-python scripts/search_poi_range.py --location "116.38,39.91" --poi-type "scenic" --radius 5
+# 范围搜索（radius 单位为公里，number 为返回数量 1-20）
+python scripts/search_poi_range.py --location "116.38,39.91" --poi-type "scenic" --radius 5 --number 10
 ```
+
+**参数**:
+- `--location`: POI 名称、LocationID 或“经度,纬度”
+- `--poi-type`: POI 类型
+- `--city`: 可选，限定城市
+- `--number`: 返回数量，1-20，默认 10
+- `--radius`: 范围搜索半径，公里，1-50
 
 **POI类型**:
 - "scenic": 景点

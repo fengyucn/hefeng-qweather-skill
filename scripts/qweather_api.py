@@ -110,6 +110,32 @@ class QWeatherAPI:
             logger.error(f"查询城市位置时发生错误: {e}")
             return None
 
+    def get_coords(self, value: str) -> Optional[str]:
+        """将“经度,纬度”、LocationID 或城市名解析为“纬度,经度”。"""
+        self._init_config()
+
+        text = (value or "").strip()
+        if not text:
+            logger.error("位置参数不能为空")
+            return None
+
+        if "," in text:
+            try:
+                lon_str, lat_str = [part.strip() for part in text.split(",", 1)]
+                lon, lat = float(lon_str), float(lat_str)
+            except ValueError:
+                logger.error(f"无法解析坐标: {text}，期望格式: 经度,纬度")
+                return None
+            if not (-90 <= lat <= 90):
+                logger.error(f"纬度超出有效范围 [-90, 90]: {lat}")
+                return None
+            if not (-180 <= lon <= 180):
+                logger.error(f"经度超出有效范围 [-180, 180]: {lon}")
+                return None
+            return f"{lat:.2f},{lon:.2f}"
+
+        return self.get_city_location(text, return_coords=True)
+
     def request(self, endpoint: str, params: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
         发起 API 请求
@@ -134,6 +160,36 @@ class QWeatherAPI:
         except Exception as e:
             logger.error(f"API 请求时发生错误: {e}")
             return None
+
+
+def parse_days(value: Any) -> Optional[int]:
+    """解析日预报天数，兼容 "3d" 与 3，范围 1-10。"""
+    text = str(value).strip().lower()
+    if text.endswith("d"):
+        text = text[:-1]
+    if not text.isdigit():
+        logger.error(f"无效的 days 参数: {value}，应为 1-10 的整数或如 '3d'")
+        return None
+    days = int(text)
+    if not 1 <= days <= 10:
+        logger.error(f"days 超出范围: {days}，官方支持 1-10 天")
+        return None
+    return days
+
+
+def parse_hours(value: Any) -> Optional[int]:
+    """解析小时预报数，兼容 "24h" 与 24，范围 1-240。"""
+    text = str(value).strip().lower()
+    if text.endswith("h"):
+        text = text[:-1]
+    if not text.isdigit():
+        logger.error(f"无效的 hours 参数: {value}，应为 1-240 的整数或如 '24h'")
+        return None
+    hours = int(text)
+    if not 1 <= hours <= 240:
+        logger.error(f"hours 超出范围: {hours}，官方支持 1-240 小时")
+        return None
+    return hours
 
 
 # 全局实例
